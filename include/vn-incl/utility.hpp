@@ -81,71 +81,53 @@ namespace vn {
 			return c - static_cast<uint8_t>('0') < 10;
 		}
 
-		template<uint64_t count> consteval uint64_t gen_table_size() noexcept {
-			uint64_t result = 1;
-			for (uint64_t j = 0; j < count; ++j) {
-				result *= 10;
+		consteval std::array<uint16_t, 100> gen_one_or_two_digit_table() noexcept {
+			std::array<uint16_t, 100> result{};
+			for (uint64_t i = 0; i < 100; ++i) {
+				const uint16_t first  = static_cast<uint16_t>(static_cast<uint8_t>('0') + (i < 10 ? i : i / 10));
+				const uint16_t second = static_cast<uint16_t>(i < 10 ? 0 : static_cast<uint8_t>('0') + i % 10);
+				result[i]			  = std::endian::native == std::endian::little ? static_cast<uint16_t>(first | (second << 8)) : static_cast<uint16_t>((first << 8) | second);
 			}
 			return result;
 		}
 
-		template<uint64_t count> using gen_table_value_t = std::conditional_t<(count <= 2ULL), uint16_t, uint32_t>;
+		consteval std::array<uint32_t, 256> gen_three_digit_table() noexcept {
+			std::array<uint32_t, 256> result{};
+			for (uint32_t i = 0; i < 256; ++i) {
+				const uint32_t d0	 = static_cast<uint8_t>('0') + (i / 100);
+				const uint32_t d1	 = static_cast<uint8_t>('0') + (i / 10 % 10);
+				const uint32_t d2	 = static_cast<uint8_t>('0') + (i % 10);
+				const uint32_t len	 = i > 99u ? 3u : i > 9u ? 2u : 1u;
+				const uint32_t shift = 8u * (3u - len);
+				if constexpr (std::endian::native == std::endian::little) {
+					result[i] = ((d0 | (d1 << 8) | (d2 << 16)) >> shift) | (len << 24);
+				} else {
+					result[i] = ((d0 << 24) | (d1 << 16) | (d2 << 8)) << shift;
+				}
+			}
+			return result;
+		}
 
-		template<uint64_t count> consteval std::array<gen_table_value_t<count>, gen_table_size<count>()> gen_table() noexcept {
-			using value_type			   = gen_table_value_t<count>;
-			static constexpr uint64_t size = gen_table_size<count>();
-			std::array<value_type, size> t{};
-			for (uint64_t i = 0; i < size; ++i) {
-				uint64_t divisor = size / 10;
-				for (uint64_t j = 0; j < count; ++j) {
-					const auto digit	 = static_cast<value_type>(static_cast<uint8_t>('0') + (i / divisor % 10));
-					const uint64_t shift = (std::endian::native == std::endian::little ? j : sizeof(value_type) - 1 - j) * 8;
-					t[i] |= static_cast<value_type>(digit << shift);
+		consteval std::array<uint32_t, 10000> gen_four_digit_table() noexcept {
+			std::array<uint32_t, 10000> result{};
+			for (uint64_t i = 0; i < 10000; ++i) {
+				uint64_t divisor = 1000;
+				for (uint64_t j = 0; j < sizeof(uint32_t); ++j) {
+					const auto digit	 = static_cast<uint32_t>(static_cast<uint8_t>('0') + (i / divisor % 10));
+					const uint64_t shift = (std::endian::native == std::endian::little ? j : sizeof(uint32_t) - 1 - j) * 8;
+					result[i] |= static_cast<uint32_t>(digit << shift);
 					divisor /= 10;
 				}
 			}
-			return t;
+			return result;
 		}
 
-		alignas(64) inline constexpr auto table_02{ gen_table<2ULL>() };
-		alignas(64) inline constexpr const auto* __restrict char_table_2_digit_data = table_02.data();
-		alignas(64) inline constexpr auto table_03{ gen_table<3ULL>() };
-		alignas(64) inline constexpr const auto* __restrict char_table_3_digit_data = table_03.data();
-		alignas(64) inline constexpr auto table_04{ gen_table<4ULL>() };
-		alignas(64) inline constexpr const auto* __restrict char_table_4_digit_data = table_04.data();
-
-		template<uint_types v_type> VN_INLINE constexpr v_type mulhi_portable(v_type a, v_type b) noexcept {
-			static constexpr uint64_t half_bits = sizeof(v_type) * 4;
-			static constexpr v_type mask		= (static_cast<v_type>(1) << half_bits) - 1;
-			const v_type a_lo					= a & mask;
-			const v_type a_hi					= a >> half_bits;
-			const v_type b_lo					= b & mask;
-			const v_type b_hi					= b >> half_bits;
-			const v_type lo_lo					= a_lo * b_lo;
-			const v_type hi_lo					= a_hi * b_lo;
-			const v_type lo_hi					= a_lo * b_hi;
-			const v_type hi_hi					= a_hi * b_hi;
-			const v_type cross					= (lo_lo >> half_bits) + (hi_lo & mask) + (lo_hi & mask);
-			return static_cast<v_type>(hi_hi + (hi_lo >> half_bits) + (lo_hi >> half_bits) + (cross >> half_bits));
-		}
-
-		struct multiply_and_shift {
-			VN_INLINE static constexpr uint64_t impl(uint64_t value) noexcept {
-				if consteval {
-					return static_cast<uint64_t>(mulhi_portable<uint64_t>(value, 12379400392853802749ULL) >> (90 - 64ULL));
-				} else {
-#if VN_COMPILER_CLANG || VN_COMPILER_GCC
-					return static_cast<uint64_t>(static_cast<__uint128_t>(value) * 12379400392853802749ULL >> 90);
-#elif VN_COMPILER_MSVC
-					uint64_t high_part;
-					_umul128(12379400392853802749ULL, value, &high_part);
-					return static_cast<uint64_t>(high_part >> (90 - 64ULL));
-#else
-					return static_cast<uint64_t>(mulhi_portable<uint64_t>(value, 12379400392853802749ULL) >> (90 - 64ULL));
-#endif
-				}
-			}
-		};
+		alignas(64) inline constexpr auto one_or_two_digit_table{ gen_one_or_two_digit_table() };
+		inline constexpr const auto* __restrict one_or_two_digit_data = one_or_two_digit_table.data();
+		alignas(64) inline constexpr auto three_digit_table{ gen_three_digit_table() };
+		inline constexpr const auto* __restrict three_digit_data = three_digit_table.data();
+		alignas(64) inline constexpr auto four_digit_table{ gen_four_digit_table() };
+		inline constexpr const auto* __restrict four_digit_data = four_digit_table.data();
 
 		template<uint_types v_type> VN_INLINE v_type min(v_type val_01, v_type val_02) noexcept {
 			return val_01 < val_02 ? val_01 : val_02;
